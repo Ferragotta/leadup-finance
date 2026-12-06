@@ -1,0 +1,239 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum TimesheetStatus {
+  DRAFT
+  SUBMITTED
+  ED_REVIEW
+  RETURNED
+  APPROVED
+}
+
+enum TimesheetDirectorDecision {
+  FORWARDED
+  RETURNED
+}
+
+enum TimesheetEdDecision {
+  APPROVED
+  RETURNED
+}
+
+model User {
+  id                   String   @id @default(uuid())
+  name                 String
+  email                String   @unique
+  passwordHash         String
+  role                 String
+  mustChangePassword   Boolean  @default(false)
+  active               Boolean  @default(true)
+  failedLoginAttempts  Int      @default(0)
+  lockedUntil          DateTime?
+  lastLoginAt          DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  departments          UserDepartment[]
+  paymentRequests      PaymentRequest[] @relation("Requester")
+  timesheetsAsEmployee          Timesheet[] @relation("TimesheetEmployee")
+  timesheetsAsDirectorReviewer  Timesheet[] @relation("TimesheetDirectorReviewer")
+  timesheetsAsEdReviewer        Timesheet[] @relation("TimesheetEdReviewer")
+  auditLogs            AuditLog[]
+  refreshTokens        RefreshToken[]
+}
+
+model Department {
+  id                 String               @id @default(uuid())
+  name               String               @unique
+  users              UserDepartment[]
+  timesheets         Timesheet[]
+  projectAssignments ProjectDepartment[]
+}
+
+model UserDepartment {
+  userId       String
+  departmentId String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  @@id([userId, departmentId])
+}
+
+model Fund {
+  id             String   @id @default(uuid())
+  name           String   @unique
+  openingBalance Decimal  @db.Decimal(18,2)
+  createdAt      DateTime @default(now())
+  projects       Project[]
+  transactions   CashbookTransaction[]
+  vouchers       PaymentVoucher[]
+}
+
+model Project {
+  id                    String               @id @default(uuid())
+  name                  String
+  code                  String               @unique
+  fundId                String
+  fund                  Fund                 @relation(fields: [fundId], references: [id])
+  departmentAssignments ProjectDepartment[]
+}
+
+model PaymentRequest {
+  id          String   @id
+  title       String
+  requesterId String
+  requester   User     @relation("Requester", fields: [requesterId], references: [id])
+  department  String
+  project     String
+  amount      Decimal  @db.Decimal(18,2)
+  date        String
+  status      String
+  purpose     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  voucher     PaymentVoucher?
+}
+
+model PaymentVoucher {
+  id             String   @id
+  requestId      String   @unique
+  request        PaymentRequest @relation(fields: [requestId], references: [id])
+  payee          String
+  description    String
+  department     String
+  fundId         String
+  fund           Fund     @relation(fields: [fundId], references: [id])
+  project        String
+  approvedAmount Decimal  @db.Decimal(18,2)
+  approvalStatus String
+  paymentStatus  String
+  paymentDate    String?
+  paymentMethod  String?
+  paymentRef     String?
+  createdDate    String
+  createdAt      DateTime @default(now())
+  transactions   CashbookTransaction[]
+}
+
+model VoucherSequence {
+  year       Int @id
+  lastNumber Int
+}
+
+model CashbookTransaction {
+  id            String   @id
+  date          String
+  reference     String
+  type          String
+  description   String
+  fundId        String
+  fund          Fund     @relation(fields: [fundId], references: [id])
+  department    String
+  amount        Decimal  @db.Decimal(18,2)
+  method        String
+  externalRef   String?  @unique
+  recordedById  String?
+  recordedDate  String
+  voucherId     String?  @unique
+  voucher       PaymentVoucher? @relation(fields: [voucherId], references: [id])
+  createdAt     DateTime @default(now())
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  action        String
+  recordType    String
+  recordId      String
+  previousValue String?
+  newValue      String?
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  role          String
+  timestamp     DateTime @default(now())
+  reason        String?
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String   @unique
+  familyId    String
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime @default(now())
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model Timesheet {
+  id                    String                    @id @default(uuid())
+  employeeId            String
+  employee              User                      @relation("TimesheetEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  workDate              DateTime?                 @db.Date
+  departmentId          String?
+  department            Department?               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  workflowStatus        TimesheetStatus?
+  submittedAt           DateTime?
+  directorDecision      TimesheetDirectorDecision?
+  directorReviewedAt    DateTime?
+  directorReviewedById  String?
+  directorReviewedBy    User?                     @relation("TimesheetDirectorReviewer", fields: [directorReviewedById], references: [id], onDelete: Restrict)
+  edDecision            TimesheetEdDecision?
+  edReviewedAt          DateTime?
+  edReviewedById        String?
+  edReviewedBy          User?                     @relation("TimesheetEdReviewer", fields: [edReviewedById], references: [id], onDelete: Restrict)
+  currentReturnReason   String?
+  activities            TimesheetActivity[]
+
+  legacyDate             String? @map("date")
+  legacyDepartment       String? @map("department")
+  legacyProject          String? @map("project")
+  legacyActivities       Json?   @map("activities")
+  legacyStatus           String? @map("status")
+  legacyReturnReason     String? @map("returnReason")
+  legacyReturnHistory    Json?   @map("returnHistory")
+  legacySubmissionDate   String? @map("submissionDate")
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([id, departmentId])
+  @@index([departmentId, workflowStatus, workDate])
+  @@index([employeeId, workflowStatus])
+  @@index([workflowStatus, submittedAt])
+}
+
+model ProjectDepartment {
+  projectId    String
+  departmentId String
+  project      Project    @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  activities   TimesheetActivity[]
+
+  @@id([projectId, departmentId])
+  @@index([departmentId])
+}
+
+model TimesheetActivity {
+  id             String            @id @default(uuid())
+  timesheetId    String
+  departmentId   String
+  projectId      String
+  timesheet      Timesheet         @relation(fields: [timesheetId, departmentId], references: [id, departmentId], onDelete: Restrict)
+  projectLink    ProjectDepartment @relation(fields: [projectId, departmentId], references: [projectId, departmentId], onDelete: Restrict)
+  description    String            @db.VarChar(1000)
+  minutesSpent   Int
+  sortOrder      Int
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([timesheetId, sortOrder])
+  @@index([projectId, departmentId])
+}
