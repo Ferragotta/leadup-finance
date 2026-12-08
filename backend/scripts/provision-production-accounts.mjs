@@ -2,9 +2,8 @@ import { config as loadDotenv } from "dotenv";
 import { PrismaClient } from "@prisma/client";
 import argon2 from "argon2";
 import { randomBytes } from "node:crypto";
-import readline from "node:readline/promises";
-import { stdin, stdout } from "node:process";
 import { dirname, resolve } from "node:path";
+import { stdin, stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 
 const PRODUCTION_PROJECT_REF = "dygdgduifizqjmyezfxi";
@@ -15,9 +14,10 @@ const PRODUCTION_POOLER_USER = `postgres.${PRODUCTION_PROJECT_REF}`;
 const TEST_POOLER_USER = `postgres.${TEST_PROJECT_REF}`;
 const EXPECTED_ORGANIZATION_DOMAIN = "leadupfoundation.org";
 const transactionOptions = { maxWait: 10000, timeout: 60000, isolationLevel: "Serializable" };
+let currentStage = "initialization";
 
 const ayodeji = {
-  name: "Mabogunje Ayodeji Folawiyo",
+  name: "Ayodeji Folawiyo Mabogunje",
   email: "mabogunje@leadupfoundation.org",
   role: "Employee",
   departmentNames: ["ICT"]
@@ -116,7 +116,7 @@ function assertOrganizationEmail(email) {
   const domain = email.trim().toLowerCase().split("@").pop();
   const configuredDomains = (process.env.ALLOWED_EMAIL_DOMAINS || "")
     .split(",")
-    .map(value => value.trim().toLowerCase())
+    .map(value => value.trim().toLowerCase().replace(/^["']|["']$/g, ""))
     .filter(Boolean);
 
   if (domain !== EXPECTED_ORGANIZATION_DOMAIN || !configuredDomains.includes(domain)) {
@@ -128,29 +128,83 @@ function makeInitialPassword() {
   return randomBytes(32).toString("base64url");
 }
 
-async function readHiddenPassword() {
-  stdout.write("Executive Director password (input hidden): ");
-  stdin.setRawMode(true);
-  const reader = readline.createInterface({ input: stdin, crlfDelay: Infinity, terminal: false });
-  let interruptHandler;
-  try {
-    return await new Promise((resolve, reject) => {
-      reader.once("line", resolve);
-      reader.once("close", () => reject(new ProvisioningError("Authorization cancelled")));
-      interruptHandler = data => {
-        if (Buffer.isBuffer(data) && data.includes(3)) {
-          reject(new ProvisioningError("Authorization cancelled"));
-          reader.close();
+async function readLine(prompt) {
+  await new Promise(resolve => stdout.write(prompt, resolve));
+  stdin.resume();
+  stdin.setEncoding("utf8");
+  return new Promise((resolve, reject) => {
+    let buffer = "";
+    const handler = (data) => {
+      const chunk = data.toString();
+      for (let i = 0; i < chunk.length; i++) {
+        const char = chunk[i];
+        if (char === "\n") {
+          stdin.removeListener("data", handler);
+          stdin.pause();
+          resolve(buffer.trim());
+          return;
         }
-      };
-      stdin.on("data", interruptHandler);
-    });
-  } finally {
-    if (interruptHandler) stdin.removeListener("data", interruptHandler);
-    reader.close();
-    stdin.setRawMode(false);
-    stdout.write("\n");
-  }
+        if (char === "\r") continue;
+        if (char === "\b" || char === "\x7f") {
+          if (buffer.length > 0) {
+            buffer = buffer.slice(0, -1);
+            stdout.write("\b \b");
+          }
+          continue;
+        }
+        if (char === "\x03") {
+          stdin.removeListener("data", handler);
+          stdin.pause();
+          reject(new ProvisioningError("Authorization cancelled"));
+          return;
+        }
+        buffer += char;
+        stdout.write(char);
+      }
+    };
+    stdin.on("data", handler);
+  });
+}
+
+async function readHiddenPassword() {
+  await new Promise(resolve => stdout.write("Executive Director password (input hidden): ", resolve));
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+  return new Promise((resolve, reject) => {
+    let buffer = "";
+    const handler = (data) => {
+      const chunk = data.toString();
+      for (let i = 0; i < chunk.length; i++) {
+        const char = chunk[i];
+        if (char === "\n" || char === "\r") {
+          stdin.removeListener("data", handler);
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdout.write("\n");
+          resolve(buffer);
+          return;
+        }
+        if (char === "\b" || char === "\x7f") {
+          if (buffer.length > 0) {
+            buffer = buffer.slice(0, -1);
+            stdout.write("\b \b");
+          }
+          continue;
+        }
+        if (char === "\x03") {
+          stdin.removeListener("data", handler);
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdout.write("\n");
+          reject(new ProvisioningError("Authorization cancelled"));
+          return;
+        }
+        buffer += char;
+      }
+    };
+    stdin.on("data", handler);
+  });
 }
 
 async function assertPasswordChangeColumn(prisma) {
@@ -250,7 +304,8 @@ async function recordAudit(tx, {
 }
 
 async function main() {
-  if (!process.argv.includes("--confirm-production") || process.argv.length !== 3) {
+  const isBootstrap = process.argv.includes("--bootstrap");
+  if (!process.argv.includes("--confirm-production") || (isBootstrap ? process.argv.length !== 4 : process.argv.length !== 3)) {
     throw new ProvisioningError("Run only with the explicit --confirm-production flag after reviewing this script");
   }
   if (!stdin.isTTY || !stdout.isTTY) {
@@ -258,12 +313,12 @@ async function main() {
   }
 
   assertDatabaseConfiguration();
+  currentStage = "configuration";
   for (const account of [ayodeji, drKunle, ...newAccounts]) {
     assertOrganizationEmail(account.email);
   }
 
   const prisma = new PrismaClient();
-  const rl = readline.createInterface({ input: stdin, output: stdout });
   try {
     await assertPasswordChangeColumn(prisma);
     const departments = await prisma.department.findMany({
@@ -274,17 +329,45 @@ async function main() {
       where: { email: ayodeji.email },
       include: { departments: { select: { departmentId: true } } }
     });
-    const kunleRecord = await prisma.user.findUnique({
+    if (!ayodejiRecord) {
+      throw new ProvisioningError("Ayodeji's account is missing; refusing to continue. Create it through a controlled process first.");
+    }
+    if (ayodejiRecord.name.trim().toLowerCase() !== ayodeji.name.toLowerCase()) {
+      throw new ProvisioningError("Ayodeji's account name no longer matches the approved roster");
+    }
+
+    let kunleRecord = await prisma.user.findUnique({
       where: { email: drKunle.email },
       include: { departments: { select: { departmentId: true } } }
     });
-    assertUserIdentity(ayodejiRecord, ayodeji);
-    assertUserIdentity(kunleRecord, drKunle);
+    const isBootstrap = process.argv.includes("--bootstrap");
+
+    if (isBootstrap) {
+      if (kunleRecord) {
+        throw new ProvisioningError("Bootstrap mode requires Dr Kunle's account to be absent; use normal mode instead");
+      }
+      const bootstrapPassword = await readHiddenPassword();
+      const bootstrapHash = await argon2.hash(bootstrapPassword, { type: argon2.argon2id });
+      globalThis.__bootstrapHash = bootstrapHash;
+      console.log("Bootstrap: Dr Kunle Omotoso will be created inside the transaction as active Executive Director (mustChangePassword=true).");
+      console.log("NOTE: This is a self-attributed bootstrap event; audit entries for subsequent operations will be attributed to Dr Kunle's own account.");
+    } else {
+      if (!kunleRecord) {
+        throw new ProvisioningError("Dr Kunle's account is missing; use --bootstrap mode to create it");
+      }
+      if (kunleRecord.name.trim().toLowerCase() !== drKunle.name.toLowerCase()) {
+        throw new ProvisioningError("Dr Kunle's account name no longer matches the approved roster");
+      }
+      if (kunleRecord.role !== "Executive Director" || kunleRecord.active) {
+        throw new ProvisioningError("Dr Kunle's account no longer matches the approved inactive Executive Director state");
+      }
+    }
+
+    currentStage = "preflight";
+
+    // Ayodeji active check (unchanged)
     if (!ayodejiRecord.active) {
       throw new ProvisioningError("Ayodeji's account is inactive; refusing to reactivate it implicitly");
-    }
-    if (kunleRecord.role !== "Executive Director" || kunleRecord.active) {
-      throw new ProvisioningError("Dr Kunle's account no longer matches the approved inactive Executive Director state");
     }
 
     const newEmails = newAccounts.map(account => account.email);
@@ -298,29 +381,36 @@ async function main() {
       throw new ProvisioningError("At least one account marked for creation already exists; no accounts were changed");
     }
 
-    const actorEmail = (await rl.question("Existing active Executive Director's organizational email: "))
-      .trim()
-      .toLowerCase();
-    assertOrganizationEmail(actorEmail);
-    if ([ayodeji.email, drKunle.email, ...newEmails].includes(actorEmail)) {
-      throw new ProvisioningError("The audit actor must be an existing account outside this provisioning roster");
-    }
-    const actor = await prisma.user.findFirst({
-      where: { email: { equals: actorEmail, mode: "insensitive" } },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        active: true,
-        mustChangePassword: true,
-        lockedUntil: true,
-        passwordHash: true
+    let actor;
+    let actorEmail;
+    if (isBootstrap) {
+      actorEmail = drKunle.email;
+      // Dr Kunle is created inside the transaction; actor reference is assigned there
+    } else {
+      actorEmail = (await readLine("Existing active Executive Director's organizational email: "))
+        .trim()
+        .toLowerCase();
+      assertOrganizationEmail(actorEmail);
+      if ([ayodeji.email, drKunle.email, ...newEmails].includes(actorEmail)) {
+        throw new ProvisioningError("The audit actor must be an existing account outside this provisioning roster");
       }
-    });
-    if (!actor || !actor.active || actor.role !== "Executive Director"
-      || actor.mustChangePassword || (actor.lockedUntil && actor.lockedUntil > new Date())) {
-      throw new ProvisioningError("The audit actor must be an active, unlocked Executive Director without a pending password change");
+      actor = await prisma.user.findFirst({
+        where: { email: { equals: actorEmail, mode: "insensitive" } },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          active: true,
+          mustChangePassword: true,
+          lockedUntil: true,
+          passwordHash: true
+        }
+      });
+      if (!actor || !actor.active || actor.role !== "Executive Director"
+        || actor.mustChangePassword || (actor.lockedUntil && actor.lockedUntil > new Date())) {
+        throw new ProvisioningError("The audit actor must be an active, unlocked Executive Director without a pending password change");
+      }
     }
 
     const plannedAccounts = [
@@ -332,48 +422,84 @@ async function main() {
       throw new ProvisioningError("The provisioning roster must contain exactly six accounts");
     }
 
-    console.log("Production provisioning plan (6 accounts: Ayodeji updated, Dr Kunle reactivated, four created):");
-    console.log(`Authorized audit actor: ${actor.name} | ${actor.email} | ${actor.role}`);
+    console.log(`Production provisioning plan (6 accounts: Ayodeji updated, Dr Kunle ${isBootstrap ? "created (bootstrap)" : "reactivated"}, four created):`);
+    console.log(`Authorized audit actor: ${actor?.name ?? drKunle.name} | ${actorEmail ?? drKunle.email} | ${actor?.role ?? drKunle.role}`);
     for (const item of plannedAccounts) {
       const summary = summarize(item.account, item.departmentIds, departments);
       console.log(`- ${summary.name} | ${summary.email} | ${summary.role} | ${summary.departments.join(", ") || "No explicit department assignments"}`);
     }
     console.log("Generated passwords will be displayed once after the transaction commits. Do not run this in a recorded terminal or CI.");
-    const approvalReference = (await rl.question("Management approval/change reference: ")).trim();
+    const approvalReference = (await readLine("Management approval/change reference: "));
     if (!approvalReference) throw new ProvisioningError("An approval/change reference is required");
-    const featureConfirmation = await rl.question("Confirm the production password-change migration and application release are deployed (type YES): ");
+    const featureConfirmation = await readLine("Confirm the production password-change migration and application release are deployed (type YES): ");
     if (featureConfirmation !== "YES") {
       throw new ProvisioningError("Production password-change enforcement was not confirmed; no accounts were changed");
     }
-    const confirmation = await rl.question("Type REACTIVATE DR KUNLE AND PROVISION ACCOUNTS to continue: ");
+    const confirmation = await readLine("Type REACTIVATE DR KUNLE AND PROVISION ACCOUNTS to continue: ");
     if (confirmation !== "REACTIVATE DR KUNLE AND PROVISION ACCOUNTS") {
       throw new ProvisioningError("Confirmation did not match; no accounts were changed");
     }
-    rl.close();
+    currentStage = "confirmation";
 
-    let actorPassword = "";
-    let actorAuthenticated = false;
-    try {
-      actorPassword = await readHiddenPassword();
-      actorAuthenticated = await argon2.verify(actor.passwordHash, actorPassword);
-    } finally {
-      actorPassword = "";
-    }
-    if (!actorAuthenticated) {
-      throw new ProvisioningError("Executive Director authentication failed; no accounts were changed");
+    if (!isBootstrap) {
+      let actorPassword = "";
+      let actorAuthenticated = false;
+      try {
+        actorPassword = await readHiddenPassword();
+        actorAuthenticated = await argon2.verify(actor.passwordHash, actorPassword);
+      } finally {
+        actorPassword = "";
+      }
+      if (!actorAuthenticated) {
+        throw new ProvisioningError("Executive Director authentication failed; no accounts were changed");
+      }
+      currentStage = "authentication";
     }
 
-    const passwordRecords = plannedAccounts.map(({ account }) => ({
-      account,
-      password: makeInitialPassword(),
-      passwordHash: null
-    }));
+    const passwordRecords = plannedAccounts
+      .filter(({ account }) => !(isBootstrap && account.email === drKunle.email))
+      .map(({ account }) => ({
+        account,
+        password: makeInitialPassword(),
+        passwordHash: null
+      }));
     for (const record of passwordRecords) {
       record.passwordHash = await argon2.hash(record.password, { type: argon2.argon2id });
     }
     const passwordsByEmail = new Map(passwordRecords.map(record => [record.account.email, record]));
 
     await prisma.$transaction(async tx => {
+      currentStage = "transaction";
+      // Bootstrap: create Dr Kunle inside the transaction if needed
+      if (isBootstrap) {
+        const createdKunle = await tx.user.create({
+          data: {
+            name: drKunle.name,
+            email: drKunle.email,
+            passwordHash: globalThis.__bootstrapHash,
+            role: "Executive Director",
+            active: true,
+            mustChangePassword: true
+          },
+          include: { departments: { select: { departmentId: true } } }
+        });
+        kunleRecord = createdKunle;
+        actor = createdKunle;
+        actorEmail = createdKunle.email;
+        await tx.auditLog.create({
+          data: {
+            action: "User account created (bootstrap)",
+            recordType: "User",
+            recordId: createdKunle.id,
+            previousValue: null,
+            newValue: JSON.stringify({ name: drKunle.name, email: drKunle.email, role: "Executive Director", active: true, mustChangePassword: true }),
+            userId: createdKunle.id,
+            role: "Executive Director",
+            reason: "Self-attributed bootstrap event: first Executive Director account created during initial provisioning"
+          }
+        });
+      }
+
       for (const id of [actor.id, ayodejiRecord.id, kunleRecord.id].sort()) {
         await lockUser(tx, id);
       }
@@ -393,28 +519,31 @@ async function main() {
         || currentAyodeji.name.trim().toLowerCase() !== ayodeji.name.toLowerCase()) {
         throw new ProvisioningError("Ayodeji's account changed during preflight; refusing to continue");
       }
-      if (!currentKunle || currentKunle.active || currentKunle.role !== "Executive Director"
+      if (!currentKunle || currentKunle.role !== "Executive Director"
         || currentKunle.email !== drKunle.email
-        || currentKunle.name.trim().toLowerCase() !== drKunle.name.toLowerCase()) {
+        || currentKunle.name.trim().toLowerCase() !== drKunle.name.toLowerCase()
+        || (!isBootstrap && currentKunle.active)) {
         throw new ProvisioningError("Dr Kunle's account changed during preflight; refusing to continue");
       }
-      const currentActor = await tx.user.findUnique({
-        where: { id: actor.id },
-        select: {
-          id: true,
-          email: true,
-          role: true,
-          active: true,
-          mustChangePassword: true,
-          lockedUntil: true,
-          passwordHash: true
+      if (!isBootstrap) {
+        const currentActor = await tx.user.findUnique({
+          where: { id: actor.id },
+          select: {
+            id: true,
+            email: true,
+            role: true,
+            active: true,
+            mustChangePassword: true,
+            lockedUntil: true,
+            passwordHash: true
+          }
+        });
+        if (!currentActor || !currentActor.active || currentActor.role !== "Executive Director"
+          || currentActor.mustChangePassword || (currentActor.lockedUntil && currentActor.lockedUntil > new Date())
+          || currentActor.email.toLowerCase() !== actorEmail
+          || currentActor.passwordHash !== actor.passwordHash) {
+          throw new ProvisioningError("The audit actor changed during preflight; refusing to continue");
         }
-      });
-      if (!currentActor || !currentActor.active || currentActor.role !== "Executive Director"
-        || currentActor.mustChangePassword || (currentActor.lockedUntil && currentActor.lockedUntil > new Date())
-        || currentActor.email.toLowerCase() !== actorEmail
-        || currentActor.passwordHash !== actor.passwordHash) {
-        throw new ProvisioningError("The audit actor changed during preflight; refusing to continue");
       }
 
       const currentConflicts = await tx.user.findMany({
@@ -481,7 +610,7 @@ async function main() {
         data: {
           role: drKunle.role,
           active: true,
-          passwordHash: kunlePassword.passwordHash,
+          ...(isBootstrap ? {} : { passwordHash: kunlePassword.passwordHash }),
           mustChangePassword: true,
           failedLoginAttempts: 0,
           lockedUntil: null
@@ -493,8 +622,8 @@ async function main() {
         data: { revokedAt: new Date() }
       });
 
-      const actorId = currentActor.id;
-      const actorRole = currentActor.role;
+      const actorId = actor.id;
+      const actorRole = actor.role;
       await recordAudit(tx, {
         action: "User account updated for production provisioning",
         targetId: currentAyodeji.id,
@@ -582,17 +711,24 @@ async function main() {
     }
     console.log("\nNo password hashes or database connection details were displayed.");
   } finally {
-    rl.close();
+    if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+      stdin.setRawMode(false);
+    }
+    stdin.pause();
     await prisma.$disconnect();
   }
 }
 
 main().catch(error => {
-  const message = error instanceof ProvisioningError
-    ? error.message
-    : error?.code
-      ? `Provisioning failed safely (database error ${error.code}); no connection details were printed`
-      : "Provisioning failed safely; no error details containing sensitive data were printed";
+  let message;
+  if (error instanceof ProvisioningError) {
+    message = error.message;
+  } else if (error?.code) {
+    message = `Provisioning failed safely (${error.name} · database error ${error.code}); no connection details were printed`;
+  } else {
+    message = `Provisioning failed safely (${error.name || "UnknownError"}); no sensitive details were printed`;
+  }
+  if (currentStage) message += ` [stage: ${currentStage}]`;
   console.error(message);
   process.exitCode = 1;
 });

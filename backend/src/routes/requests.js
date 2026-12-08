@@ -23,8 +23,19 @@ const createRequestSchema = z.object({
 }).strict();
 const listQuerySchema = z.object({
   status: z.enum(requestStatuses).optional(),
-  department: z.string().trim().min(1).max(200).optional()
-}).strict();
+  department: z.string().trim().min(1).max(200).optional(),
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }).optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }).optional(),
+}).strict().refine(
+  query => !query.dateFrom || !query.dateTo || query.dateFrom <= query.dateTo,
+  "dateFrom must not be after dateTo"
+);
 const reasonSchema = z.object({ reason: z.string().trim().min(1).max(2000) }).strict();
 
 class HttpError extends Error {
@@ -135,6 +146,8 @@ router.get("/", authenticate, asyncRoute(async (req, res) => {
   const filters = [];
   if (parsed.data.status) filters.push({ status: parsed.data.status });
   if (department) filters.push({ department: department.name });
+  if (parsed.data.dateFrom) filters.push({ date: { gte: parsed.data.dateFrom } });
+  if (parsed.data.dateTo) filters.push({ date: { lte: parsed.data.dateTo } });
 
   const requests = await prisma.paymentRequest.findMany({
     where: { AND: [visibility, ...filters] },

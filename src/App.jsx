@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Timesheets from "./Timesheets.jsx";
 import API_BASE from "./api.js";
 import {
@@ -6,7 +6,8 @@ import {
   ChartNoAxesCombined, Users, Settings, Search, Bell, ChevronDown, Plus,
   ArrowDownLeft, ArrowUpRight, Clock3, CheckCircle2, XCircle, Eye, Download,
   Filter, MoreHorizontal, Menu, X, Building2, CalendarDays,
-  ShieldCheck, LogOut, CircleDollarSign, ReceiptText, TrendingUp, Landmark
+  ShieldCheck, LogOut, CircleDollarSign, ReceiptText, TrendingUp, Landmark,
+  Printer, Download as DownloadIcon, ChevronLeft, ChevronRight, BarChart2, FileSpreadsheet
 } from "lucide-react";
 import "./styles.css";
 import "./user-management.css";
@@ -15,7 +16,7 @@ const money = n => "₦" + Number(n).toLocaleString("en-NG");
 const nav = [
   ["Overview", LayoutDashboard], ["Cashbook", Wallet], ["Payment Requests", ClipboardList],
   ["Approvals", CheckSquare], ["Payment Vouchers", FileText], ["Timesheets", Clock3],
-  ["User Management", Users]
+  ["Reports", BarChart2], ["Settings", Settings], ["User Management", Users]
 ];
 function Status({value}) {
   const cls = value === "Paid" || value === "Approved" ? "success" : value === "Returned" || value === "Rejected" ? "danger" : value === "ED approval" ? "purple" : "warning";
@@ -87,35 +88,44 @@ function App() {
   const [form,setForm] = useState({title:"",department:"",project:"",amount:"",purpose:""});
   const [decisionReason,setDecisionReason] = useState("");
   const [requestActionLoading,setRequestActionLoading] = useState(false);
+  const [requestFilters,setRequestFilters] = useState({status:"",department:"",dateFrom:"",dateTo:""});
+  const [showFilters,setShowFilters] = useState(false);
 
-  useEffect(() => {
+  const fetchRequests = useCallback(async () => {
     if (!accessToken || authUser?.mustChangePassword) {
       setRequests([]);
       return;
     }
     const controller = new AbortController();
-    (async () => {
-      setRequestsLoading(true);
-      setRequestError("");
-      try {
-        const response = await fetch(`${API_BASE}/requests`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: controller.signal
-        });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error || "Unable to load payment requests");
-        setRequests(body.requests);
-      } catch (error) {
-        if (error.name !== "AbortError") setRequestError(error.message || "Unable to load payment requests");
-      } finally {
-        if (!controller.signal.aborted) setRequestsLoading(false);
-      }
-    })();
+    setRequestsLoading(true);
+    setRequestError("");
+    try {
+      const params = new URLSearchParams();
+      if (requestFilters.status) params.set("status", requestFilters.status);
+      if (requestFilters.department) params.set("department", requestFilters.department);
+      if (requestFilters.dateFrom) params.set("dateFrom", requestFilters.dateFrom);
+      if (requestFilters.dateTo) params.set("dateTo", requestFilters.dateTo);
+      const response = await fetch(`${API_BASE}/requests?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: controller.signal
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Unable to load payment requests");
+      setRequests(body.requests);
+    } catch (error) {
+      if (error.name !== "AbortError") setRequestError(error.message || "Unable to load payment requests");
+    } finally {
+      if (!controller.signal.aborted) setRequestsLoading(false);
+    }
     return () => controller.abort();
-  }, [accessToken, authUser?.mustChangePassword]);
+  }, [accessToken, authUser?.mustChangePassword, requestFilters]);
 
   useEffect(() => {
-    if (!accessToken || authUser?.mustChangePassword || authUser?.role !== "Employee") {
+    fetchRequests();
+  }, [fetchRequests]);
+
+  useEffect(() => {
+    if (!accessToken || authUser?.mustChangePassword) {
       setRequestOptions([]);
       return;
     }
@@ -137,7 +147,7 @@ function App() {
       }
     })();
     return () => controller.abort();
-  }, [accessToken, authUser?.mustChangePassword, authUser?.role]);
+  }, [accessToken, authUser?.mustChangePassword]);
 
   useEffect(() => {
     (async () => {
@@ -209,9 +219,9 @@ function App() {
   const selectedRequestDepartment = requestOptions.find(department => department.id === selectedDepartmentOption?.id);
   const requestProjectOptions = selectedRequestDepartment?.projects || [];
   const visibleNav = nav.filter(([n]) => {
-    if (isEmployee) return ["Overview","Payment Requests","Payment Vouchers","Timesheets"].includes(n);
-    if (isSupervisor) return ["Overview","Timesheets","Approvals","Payment Vouchers"].includes(n);
-    if (isED) return ["Overview","Timesheets","Approvals","Payment Vouchers","User Management","Cashbook"].includes(n);
+    if (isEmployee) return ["Overview","Payment Requests","Payment Vouchers","Timesheets","Settings"].includes(n);
+    if (isSupervisor) return ["Overview","Timesheets","Approvals","Payment Vouchers","Settings"].includes(n);
+    if (isED) return ["Overview","Timesheets","Approvals","Payment Vouchers","User Management","Cashbook","Settings"].includes(n);
     return n !== "User Management";
   });
   const filtered = requests.filter(r => [r.id,r.title,r.employee,r.dept,r.project,r.status].join(" ").toLowerCase().includes(query.toLowerCase()));
@@ -280,7 +290,7 @@ function App() {
       <div className="brand"><img src="/leadup-logo.png" alt="LeadUp Foundation"/><div><b>LEADUP FOUNDATION</b><small>FINANCIAL MANAGEMENT</small></div><button className="mobile-close" onClick={()=>setMobileNav(false)}><X/></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>{visibleNav.map(([label,Icon])=><button key={label} className={`nav-item ${page===label?"active":""}`} onClick={()=>{setPage(label);setMobileNav(false)}}><Icon size={18}/><span>{label}</span>{label==="Approvals" && <em>{requests.filter(r=>r.status==="Director review" || r.status==="ED approval").length}</em>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={17}/><span><b>Protected workspace</b><small>Role-based access</small></span></div><button className="nav-item"><Settings size={18}/>Settings</button></div>
+      <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={17}/><span><b>Protected workspace</b><small>Role-based access</small></span></div></div>
     </aside>
     <main className="main">
       <header className="topbar">
@@ -303,11 +313,38 @@ function App() {
         {(page==="Payment Requests" || page==="Approvals") && requestsLoading
           ? <div className="panel"><p>Loading payment requests…</p></div>
           : page==="Payment Requests"
-            ? <RequestList requests={filtered} setSelected={setSelected} query={query} setQuery={setQuery} onNew={()=>setShowForm(true)} employee={isEmployee}/>
-            : page==="Approvals" && <RequestList requests={requestsForPage} setSelected={setSelected} query={query} setQuery={setQuery} approvals/>}
+            ? <RequestList
+                requests={filtered}
+                setSelected={setSelected}
+                query={query}
+                setQuery={setQuery}
+                onNew={()=>setShowForm(true)}
+                employee={isEmployee}
+                filters={requestFilters}
+                departments={requestOptions}
+                onFilterChange={setRequestFilters}
+                showFilters={showFilters}
+                setShowFilters={setShowFilters}
+                hasActiveFilters={!!(requestFilters.status || requestFilters.department || requestFilters.dateFrom || requestFilters.dateTo)}
+              />
+            : page==="Approvals" && <RequestList
+                requests={requestsForPage}
+                setSelected={setSelected}
+                query={query}
+                setQuery={setQuery}
+                approvals
+                filters={requestFilters}
+                departments={requestOptions}
+                onFilterChange={setRequestFilters}
+                showFilters={showFilters}
+                setShowFilters={setShowFilters}
+                hasActiveFilters={!!(requestFilters.status || requestFilters.department || requestFilters.dateFrom || requestFilters.dateTo)}
+              />}
         {page==="Timesheets" && <Timesheets accessToken={accessToken} role={role}/>}
         {page==="Cashbook" && isED && <Cashbook accessToken={accessToken}/>}
         {page==="Payment Vouchers" && <Vouchers requests={requests} requestsLoading={requestsLoading} requestError={requestError} accessToken={accessToken} canGenerate={isED} canConfirm={isED} onRequestPaid={markRequestPaid}/>}
+        {page==="Reports" && isED && <Reports accessToken={accessToken}/>}
+        {page==="Settings" && <SettingsPage accessToken={accessToken} user={authUser}/>}
         {page==="User Management" && isED && <UsersPage accessToken={accessToken} currentUserId={authUser.id}/>}
       </div>
       <footer>© 2026 LeadUp Foundation <span>Financial Management System</span></footer>
@@ -387,8 +424,12 @@ function Dashboard({role,requests,setPage,setSelected}) {
     <div className="panel"><div className="panel-title"><div><h3>{employee?"My recent requests":ed?"Requests requiring attention":"Recent payment requests"}</h3><p>Latest activity from live payment requests</p></div><button className="text-btn" onClick={()=>setPage(employee?"Payment Requests":ed?"Approvals":"Approvals")}>View all <ArrowUpRight size={15}/></button></div><div className="table-wrap"><table><thead><tr><th>REFERENCE</th><th>DESCRIPTION</th><th>REQUESTED BY</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead><tbody>{requests.slice(0,4).map(r=><tr key={r.id}><td className="ref">{r.id}</td><td><b>{r.title}</b><small>{r.project}</small></td><td>{r.employee}</td><td className="amount">{money(r.amount)}</td><td><Status value={r.status}/></td><td><button className="row-action" onClick={()=>setSelected(r)}><Eye size={17}/></button></td></tr>)}</tbody></table>{!requests.length&&<div className="empty">No payment requests yet.</div>}</div></div>
   </>;
 }
-function RequestList({requests,setSelected,query,setQuery,approvals,employee,onNew}) {
- return <div className="panel"><div className="list-toolbar"><div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search requests, references, departments..."/></div><button className="filter-btn"><Filter size={16}/> Filters</button>{employee&&<button className="primary-btn" onClick={onNew}><Plus size={16}/> New request</button>}</div><div className="table-wrap"><table><thead><tr><th>REQUEST REFERENCE</th><th>DESCRIPTION</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead><tbody>{requests.map(r=><tr key={r.id}><td className="ref">{r.id}</td><td><b>{r.title}</b><small>{r.project}</small></td><td>{r.employee}</td><td>{r.dept}</td><td className="amount">{money(r.amount)}</td><td><Status value={r.status}/></td><td><button className="row-action" onClick={()=>setSelected(r)}><Eye size={17}/></button></td></tr>)}</tbody></table>{!requests.length&&<div className="empty">No matching requests found.</div>}</div></div>
+function FilterModal({filters,departments,onChange,onClose}) {
+  return <div className="modal-backdrop" onClick={onClose}><div className="modal form-modal" onClick={e=>e.stopPropagation()} style={{maxWidth:420}}><div className="modal-head"><div><div className="eyebrow">FILTER REQUESTS</div><h2>Filter payment requests</h2></div><button type="button" className="icon-btn" onClick={onClose}><X/></button></div><div className="form-row"><label>Status<select value={filters.status} onChange={e=>onChange({...filters,status:e.target.value})}><option value="">All statuses</option><option value="Finance review">Finance review</option><option value="Director review">Director review</option><option value="ED approval">ED approval</option><option value="Approved">Approved</option><option value="Rejected">Rejected</option><option value="Returned">Returned</option><option value="Paid">Paid</option></select></label></div><div className="form-row"><label>Department<select value={filters.department} onChange={e=>onChange({...filters,department:e.target.value})}><option value="">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div><div className="form-row"><label>From date<input type="date" value={filters.dateFrom} onChange={e=>onChange({...filters,dateFrom:e.target.value})}/></label><label>To date<input type="date" value={filters.dateTo} onChange={e=>onChange({...filters,dateTo:e.target.value})}/></label></div><div className="modal-actions"><button type="button" className="secondary-btn" onClick={()=>onChange({status:"",department:"",dateFrom:"",dateTo:""})}>Clear all</button><button className="primary-btn" onClick={onClose}>Apply</button></div></div></div>;
+}
+function RequestList({requests,setSelected,query,setQuery,approvals,employee,onNew,filters,departments,onFilterChange,showFilters,setShowFilters,hasActiveFilters}) {
+  const handleFilterClick = () => setShowFilters(true);
+  return <div className="panel"><div className="list-toolbar"><div className="searchbox"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search requests, references, departments..."/></div><button className={`filter-btn ${hasActiveFilters?"active":""}`} onClick={handleFilterClick}><Filter size={16}/> Filters</button>{employee&&<button className="primary-btn" onClick={onNew}><Plus size={16}/> New request</button>}</div>{showFilters && <FilterModal filters={filters} departments={departments} onChange={onFilterChange} onClose={()=>setShowFilters(false)} />}<div className="table-wrap"><table><thead><tr><th>REQUEST REFERENCE</th><th>DESCRIPTION</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead><tbody>{requests.map(r=><tr key={r.id}><td className="ref">{r.id}</td><td><b>{r.title}</b><small>{r.project}</small></td><td>{r.employee}</td><td>{r.dept}</td><td className="amount">{money(r.amount)}</td><td><Status value={r.status}/></td><td><button className="row-action" onClick={()=>setSelected(r)}><Eye size={17}/></button></td></tr>)}</tbody></table>{!requests.length&&<div className="empty">No matching requests found.</div>}</div></div>
 }
 function Cashbook({accessToken}) {
  const [cashbook,setCashbook]=useState(null);
@@ -524,8 +565,485 @@ function Projects() {
  const data=[["General Operations","ORG-GEN","Administration","₦4,000,000","₦1,250,000"],["Community Health Outreach","PRJ-001","Programmes","₦6,500,000","₦2,150,000"],["Youth Skills Initiative","PRJ-002","Programmes","₦5,000,000","₦1,100,000"],["Child Protection Programme","PRJ-003","Programmes","₦3,800,000","₦620,000"]];
  return <div className="panel"><div className="panel-title"><div><h3>Departments & projects</h3><p>Organize spending by department and funding purpose.</p></div><button className="primary-btn"><Plus size={16}/> Add project</button></div><div className="table-wrap"><table><thead><tr><th>PROJECT / FUND</th><th>CODE</th><th>LEAD DEPARTMENT</th><th>APPROVED BUDGET</th><th>RECORDED SPEND</th></tr></thead><tbody>{data.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{j===0?<b>{v}</b>:v}</td>)}</tr>)}</tbody></table></div></div>
 }
-function Reports() {
- return <div className="report-grid">{[["Monthly cashbook","Receipts, payments and closing balances","FileText"],["Income & expenditure","Financial activity by reporting period","TrendingUp"],["Department spending","Compare expenditure across departments","Building2"],["Project financial report","Budget and expenditure by project","FolderKanban"],["Payment voucher register","List of finalized payment vouchers","ReceiptText"],["Approval activity","Review decisions and approval timelines","CheckCircle2"]].map(([t,d,I])=><div className="report-card" key={t}><div className="metric-icon blue"><FileText size={19}/></div><h3>{t}</h3><p>{d}</p><button className="text-btn">Open report <ArrowUpRight size={15}/></button></div>)}</div>
+function Reports({accessToken}) {
+  const [activeReport, setActiveReport] = useState(null);
+  const [reportData, setReportData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [filters, setFilters] = useState({ dateFrom: "", dateTo: "", department: "", fundId: "" });
+  const [departments, setDepartments] = useState([]);
+  const [funds, setFunds] = useState([]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const headers = { Authorization: `Bearer ${accessToken}` };
+        const [deptsRes, fundsRes] = await Promise.all([
+          fetch(`${API_BASE}/timesheets/options`, { headers, signal: controller.signal }),
+          fetch(`${API_BASE}/cashbook`, { headers, signal: controller.signal })
+        ]);
+        const [deptsBody, fundsBody] = await Promise.all([
+          deptsRes.json().catch(() => ({})),
+          fundsRes.json().catch(() => ({}))
+        ]);
+        if (deptsRes.ok) setDepartments(deptsBody.departments || []);
+        if (fundsRes.ok) setFunds(fundsBody.funds || []);
+      } catch {}
+    })();
+    return () => controller.abort();
+  }, [accessToken]);
+
+  const fetchReport = useCallback(async (endpoint, params = {}) => {
+    if (!accessToken) return;
+    setLoading(true);
+    setError("");
+    const controller = new AbortController();
+    try {
+      const searchParams = new URLSearchParams();
+      Object.entries({ ...filters, ...params }).forEach(([k, v]) => { if (v) searchParams.set(k, v); });
+      const response = await fetch(`${API_BASE}/reports/${endpoint}?${searchParams.toString()}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: controller.signal
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Failed to load report");
+      setReportData(body);
+    } catch (err) {
+      if (err.name !== "AbortError") setError(err.message || "Failed to load report");
+      setReportData(null);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [accessToken, filters]);
+
+  const handleOpenReport = (reportType) => {
+    setActiveReport(reportType);
+    const endpoints = {
+      "Monthly cashbook": "cashbook",
+      "Income & expenditure": "income-expenditure",
+      "Department spending": "department-spending",
+      "Project financial report": "project-financial",
+      "Payment voucher register": "voucher-register",
+      "Approval activity": "approval-activity"
+    };
+    fetchReport(endpoints[reportType]);
+  };
+
+  const handleCloseReport = () => {
+    setActiveReport(null);
+    setReportData(null);
+    setError("");
+  };
+
+  const handlePrint = () => window.print();
+
+  const handleExportCSV = () => {
+    if (!reportData?.data) return;
+    let csv = "";
+    const report = activeReport;
+
+    if (report === "Monthly cashbook") {
+      csv = "Month,Fund,Opening Balance,Income,Expenditure,Closing Balance,Date,Reference,Type,Description,Amount,Method,External Ref\n";
+      reportData.data.forEach(month => {
+        month.funds.forEach(fund => {
+          if (fund.transactions.length === 0) {
+            csv += `"${month.month}","${fund.fundName}","${fund.openingBalance}","${fund.income}","${fund.expenditure}","${fund.closingBalance}",,,,\n`;
+          } else {
+            fund.transactions.forEach(tx => {
+              csv += `"${month.month}","${fund.fundName}","${fund.openingBalance}","${fund.income}","${fund.expenditure}","${fund.closingBalance}","${tx.date}","${tx.reference}","${tx.type}","${tx.description.replace(/"/g, '""')}","${tx.amount}","${tx.method || ""}","${tx.externalRef || ""}"\n`;
+            });
+          }
+        });
+        csv += `"${month.month}",TOTAL,"${month.totals.openingBalance}","${month.totals.income}","${month.totals.expenditure}","${month.totals.closingBalance}",,,,\n`;
+      });
+    } else if (report === "Income & expenditure") {
+      csv = "Fund,Opening Balance,Income,Expenditure,Net,Closing Balance,Date,Reference,Type,Description,Amount,Method,External Ref\n";
+      reportData.data.byFund.forEach(fund => {
+        if (fund.transactions.length === 0) {
+          csv += `"${fund.fundName}","${fund.openingBalance}","${fund.income}","${fund.expenditure}","${fund.net}","${fund.closingBalance}",,,,\n`;
+        } else {
+          fund.transactions.forEach(tx => {
+            csv += `"${fund.fundName}","${fund.openingBalance}","${fund.income}","${fund.expenditure}","${fund.net}","${fund.closingBalance}","${tx.date}","${tx.reference}","${tx.type}","${tx.description.replace(/"/g, '""')}","${tx.amount}","${tx.method || ""}","${tx.externalRef || ""}"\n`;
+          });
+        }
+      });
+      csv += `TOTAL,,,"${reportData.data.totals.income}","${reportData.data.totals.expenditure}","${reportData.data.totals.net}",,,,,,\n`;
+    } else if (report === "Department spending") {
+      csv = "Department,Total,Date,Reference,Fund,Description,Amount,Method,External Ref,Voucher ID\n";
+      reportData.data.byDepartment.forEach(dept => {
+        if (dept.transactions.length === 0) {
+          csv += `"${dept.department}","${dept.total}",,,,\n`;
+        } else {
+          dept.transactions.forEach(tx => {
+            csv += `"${dept.department}","${dept.total}","${tx.date}","${tx.reference}","${tx.fund}","${tx.description.replace(/"/g, '""')}","${tx.amount}","${tx.method || ""}","${tx.externalRef || ""}","${tx.voucherId || ""}"\n`;
+          });
+        }
+      });
+      csv += `GRAND TOTAL,"${reportData.data.grandTotal}",,,,,,\n`;
+    } else if (report === "Project financial report") {
+      csv = "Project,Approved Amount,Vouchered Amount,Paid Amount,Outstanding,Type,ID/Ref,Title/Payee,Department,Amount,Status/Date\n";
+      reportData.data.forEach(proj => {
+        proj.requests.forEach(r => csv += `"${proj.project}","${proj.approvedAmount}","${proj.voucheredAmount}","${proj.paidAmount}","${proj.outstanding}","Request","${r.id}","${r.title}","${r.department}","${r.amount}","${r.status} (${r.date})"\n`);
+        proj.vouchers.forEach(v => csv += `"${proj.project}","${proj.approvedAmount}","${proj.voucheredAmount}","${proj.paidAmount}","${proj.outstanding}","Voucher","${v.id}","${v.payee}","${v.department}","${v.approvedAmount}","${v.paymentStatus} (${v.paymentDate || "Pending"})"\n`);
+        proj.payments.forEach(p => csv += `"${proj.project}","${proj.approvedAmount}","${proj.voucheredAmount}","${proj.paidAmount}","${proj.outstanding}","Payment","${p.voucherId}","${p.description}","","${p.amount}","${p.date} (${p.method})"\n`);
+        if (!proj.requests.length && !proj.vouchers.length && !proj.payments.length) {
+          csv += `"${proj.project}","${proj.approvedAmount}","${proj.voucheredAmount}","${proj.paidAmount}","${proj.outstanding}",,,,\n`;
+        }
+      });
+    } else if (report === "Payment voucher register") {
+      csv = "Voucher Number,Request ID,Request Title,Payee,Description,Department,Fund,Project,Approved Amount,Approval Status,Payment Status,Payment Date,Payment Method,Payment Ref,Created Date\n";
+      reportData.data.forEach(v => {
+        csv += `"${v.voucherNumber}","${v.requestId}","${v.requestTitle.replace(/"/g, '""')}","${v.payee}","${v.description.replace(/"/g, '""')}","${v.department}","${v.fund}","${v.project}","${v.approvedAmount}","${v.approvalStatus}","${v.paymentStatus}","${v.paymentDate || ""}","${v.paymentMethod || ""}","${v.paymentRef || ""}","${v.createdDate}"\n`;
+      });
+    } else if (report === "Approval activity") {
+      csv = "ID,Action,Record Type,Record ID,Actor,Actor Email,Actor Role,Timestamp,Reason,Previous Value,New Value\n";
+      reportData.data.forEach(log => {
+        csv += `"${log.id}","${log.action}","${log.recordType}","${log.recordId}","${log.actor}","${log.actorEmail}","${log.actorRole}","${log.timestamp}","${log.reason || ""}","${log.previousValue || ""}","${log.newValue || ""}"\n`;
+      });
+    }
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${report.toLowerCase().replace(/ /g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  const fmt = (n) => "₦" + Number(n).toLocaleString("en-NG");
+
+  const reportConfigs = {
+    "Monthly cashbook": { icon: BarChart2, desc: "Receipts, payments and closing balances by month and fund" },
+    "Income & expenditure": { icon: TrendingUp, desc: "Total income and expenditure for selected period by fund" },
+    "Department spending": { icon: Building2, desc: "Approved and paid expenditure grouped by department" },
+    "Project financial report": { icon: FolderKanban, desc: "Approved requests, vouchers and payments by project" },
+    "Payment voucher register": { icon: ReceiptText, desc: "List of vouchers with status and dates" },
+    "Approval activity": { icon: CheckCircle2, desc: "Approval actions from audit records" }
+  };
+
+  if (activeReport) {
+    const config = reportConfigs[activeReport];
+    const Icon = config.icon;
+    return (
+      <div className="panel" style={{ animation: "fadeIn 0.2s" }}>
+        <div className="panel-title" style={{ flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h3><Icon size={19} style={{ marginRight: 8, verticalAlign: "middle" }} />{activeReport}</h3>
+            <p>{config.desc}</p>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <div className="form-row" style={{ gridTemplateColumns: "auto auto auto auto", gap: 8 }}>
+              <label style={{ margin: 0 }}><small>From</small><input type="date" value={filters.dateFrom} onChange={e => setFilters({ ...filters, dateFrom: e.target.value })} /></label>
+              <label style={{ margin: 0 }}><small>To</small><input type="date" value={filters.dateTo} onChange={e => setFilters({ ...filters, dateTo: e.target.value })} /></label>
+              <label style={{ margin: 0 }}><small>Department</small><select value={filters.department} onChange={e => setFilters({ ...filters, department: e.target.value })}>
+                <option value="">All</option>
+                {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select></label>
+              <label style={{ margin: 0 }}><small>Fund</small><select value={filters.fundId} onChange={e => setFilters({ ...filters, fundId: e.target.value })}>
+                <option value="">All</option>
+                {funds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select></label>
+            </div>
+            <button className="secondary-btn" onClick={() => fetchReport({})}>Apply</button>
+            <button className="secondary-btn" onClick={() => setFilters({ dateFrom: "", dateTo: "", department: "", fundId: "" })}>Clear</button>
+            <button className="secondary-btn" onClick={handlePrint}><Printer size={15} /> Print</button>
+            <button className="primary-btn" onClick={handleExportCSV}><DownloadIcon size={15} /> Export CSV</button>
+            <button className="secondary-btn" onClick={handleCloseReport}><ChevronLeft size={15} /> Back</button>
+          </div>
+        </div>
+
+        {error && <div className="info-note" style={{ color: "#C65D56" }} role="alert">{error}</div>}
+        {loading ? <div className="panel" style={{ textAlign: "center", padding: 40 }}><p>Loading report…</p></div> :
+          activeReport === "Monthly cashbook" && reportData ? (
+            <>
+              {reportData.data.length === 0 ? <div className="empty">No cashbook transactions found for the selected period.</div> : (
+                reportData.data.map(month => (
+                  <div key={month.month} className="panel" style={{ marginBottom: 20 }}>
+                    <div className="panel-title"><div><h3>{month.month}</h3></div><div className="metric" style={{ minHeight: "auto", padding: "8px 12px" }}><div className="metric-label">Month Total</div><div className="metric-value">{fmt(month.totals.income)} / {fmt(month.totals.expenditure)}</div><div className="metric-sub">Income / Expenditure</div></div></div>
+                    <div className="table-wrap"><table><thead><tr><th>FUND</th><th>OPENING</th><th>INCOME</th><th>EXPENDITURE</th><th>CLOSING</th></tr></thead><tbody>
+                      {month.funds.map(fund => <tr key={fund.fundId}><td><b>{fund.fundName}</b></td><td>{fmt(fund.openingBalance)}</td><td className="amount" style={{ color: "#168366" }}>{fmt(fund.income)}</td><td className="amount" style={{ color: "#C65D56" }}>{fmt(fund.expenditure)}</td><td className="amount"><b>{fmt(fund.closingBalance)}</b></td></tr>)}
+                    </tbody></table></div>
+                    {month.funds.some(f => f.transactions.length) && (
+                      <div className="table-wrap" style={{ marginTop: 12 }}>
+                        <table><thead><tr><th>FUND</th><th>DATE</th><th>REFERENCE</th><th>TYPE</th><th>DESCRIPTION</th><th>AMOUNT</th><th>METHOD</th><th>EXT. REF</th></tr></thead><tbody>
+                          {month.funds.flatMap(fund => fund.transactions.map(tx => <tr key={tx.reference + fund.fundId}><td>{fund.fundName}</td><td>{tx.date}</td><td className="ref">{tx.reference}</td><td>{tx.type}</td><td>{tx.description}</td><td className="amount" style={{ color: tx.type === "Receipt" ? "#168366" : "#C65D56" }}>{fmt(tx.amount)}</td><td>{tx.method || "—"}</td><td>{tx.externalRef || "—"}</td></tr>))}
+                        </tbody></table>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </>
+          ) :
+          activeReport === "Income & expenditure" && reportData ? (
+            <>
+              {reportData.data.byFund.length === 0 ? <div className="empty">No transactions found for the selected period.</div> : (
+                <>
+                  <div className="metric-grid" style={{ marginBottom: 20 }}>
+                    <Metric label="Total Income" value={fmt(reportData.data.totals.income)} sub="All funds" icon={ArrowDownLeft} tone="green" />
+                    <Metric label="Total Expenditure" value={fmt(reportData.data.totals.expenditure)} sub="All funds" icon={ArrowUpRight} tone="amber" />
+                    <Metric label="Net Position" value={fmt(reportData.data.totals.net)} sub="Income minus expenditure" icon={TrendingUp} tone={Number(reportData.data.totals.net) >= 0 ? "green" : "red"} />
+                  </div>
+                  <div className="table-wrap"><table><thead><tr><th>FUND</th><th>OPENING BALANCE</th><th>INCOME</th><th>EXPENDITURE</th><th>NET</th><th>CLOSING BALANCE</th></tr></thead><tbody>
+                    {reportData.data.byFund.map(fund => <tr key={fund.fundId}><td><b>{fund.fundName}</b></td><td>{fmt(fund.openingBalance)}</td><td className="amount" style={{ color: "#168366" }}>{fmt(fund.income)}</td><td className="amount" style={{ color: "#C65D56" }}>{fmt(fund.expenditure)}</td><td className="amount" style={{ color: Number(fund.net) >= 0 ? "#168366" : "#C65D56" }}>{fmt(fund.net)}</td><td className="amount"><b>{fmt(fund.closingBalance)}</b></td></tr>)}
+                  </tbody></table></div>
+                  {reportData.data.byFund.some(f => f.transactions.length) && (
+                    <div className="table-wrap" style={{ marginTop: 20 }}>
+                      <div className="panel-title"><h3>Transaction Details</h3></div>
+                      <table><thead><tr><th>FUND</th><th>DATE</th><th>REFERENCE</th><th>TYPE</th><th>DESCRIPTION</th><th>AMOUNT</th><th>METHOD</th><th>EXT. REF</th></tr></thead><tbody>
+                        {reportData.data.byFund.flatMap(fund => fund.transactions.map(tx => <tr key={tx.reference + fund.fundId}><td>{fund.fundName}</td><td>{tx.date}</td><td className="ref">{tx.reference}</td><td>{tx.type}</td><td>{tx.description}</td><td className="amount" style={{ color: tx.type === "Receipt" ? "#168366" : "#C65D56" }}>{fmt(tx.amount)}</td><td>{tx.method || "—"}</td><td>{tx.externalRef || "—"}</td></tr>))}
+                      </tbody></table>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          ) :
+          activeReport === "Department spending" && reportData ? (
+            <>
+              {reportData.data.byDepartment.length === 0 ? <div className="empty">No payment transactions found for the selected period.</div> : (
+                <>
+                  <Metric label="Grand Total Expenditure" value={fmt(reportData.data.grandTotal)} sub="All departments" icon={ArrowUpRight} tone="amber" />
+                  <div className="table-wrap" style={{ marginTop: 12 }}><table><thead><tr><th>DEPARTMENT</th><th>TOTAL EXPENDITURE</th></tr></thead><tbody>
+                    {reportData.data.byDepartment.map(dept => <tr key={dept.department}><td><b>{dept.department}</b></td><td className="amount" style={{ color: "#C65D56" }}>{fmt(dept.total)}</td></tr>)}
+                    <tr style={{ fontWeight: 700, background: "#F7F9FB" }}><td>GRAND TOTAL</td><td className="amount">{fmt(reportData.data.grandTotal)}</td></tr>
+                  </tbody></table></div>
+                  <div className="table-wrap" style={{ marginTop: 20 }}>
+                    <div className="panel-title"><h3>Transaction Details</h3></div>
+                    <table><thead><tr><th>DEPARTMENT</th><th>DATE</th><th>REFERENCE</th><th>FUND</th><th>DESCRIPTION</th><th>AMOUNT</th><th>METHOD</th><th>EXT. REF</th><th>VOUCHER</th></tr></thead><tbody>
+                      {reportData.data.byDepartment.flatMap(dept => dept.transactions.map(tx => <tr key={tx.reference + dept.department}><td>{dept.department}</td><td>{tx.date}</td><td className="ref">{tx.reference}</td><td>{tx.fund}</td><td>{tx.description}</td><td className="amount" style={{ color: "#C65D56" }}>{fmt(tx.amount)}</td><td>{tx.method || "—"}</td><td>{tx.externalRef || "—"}</td><td>{tx.voucherId || "—"}</td></tr>))}
+                    </tbody></table>
+                  </div>
+                </>
+              )}
+            </>
+          ) :
+          activeReport === "Project financial report" && reportData ? (
+            <>
+              {reportData.data.length === 0 ? <div className="empty">No financial activity found for the selected period.</div> : (
+                reportData.data.map(proj => (
+                  <div key={proj.project} className="panel" style={{ marginBottom: 20 }}>
+                    <div className="panel-title"><div><h3>{proj.project}</h3></div>
+                      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                        <div className="metric" style={{ minHeight: "auto", padding: "8px 12px" }}><div className="metric-label">Approved</div><div className="metric-value">{fmt(proj.approvedAmount)}</div></div>
+                        <div className="metric" style={{ minHeight: "auto", padding: "8px 12px" }}><div className="metric-label">Vouchered</div><div className="metric-value">{fmt(proj.voucheredAmount)}</div></div>
+                        <div className="metric" style={{ minHeight: "auto", padding: "8px 12px" }}><div className="metric-label">Paid</div><div className="metric-value">{fmt(proj.paidAmount)}</div></div>
+                        <div className="metric" style={{ minHeight: "auto", padding: "8px 12px" }}><div className="metric-label">Outstanding</div><div className="metric-value" style={{ color: Number(proj.outstanding) > 0 ? "#C65D56" : "#168366" }}>{fmt(proj.outstanding)}</div></div>
+                      </div>
+                    </div>
+                    {proj.requests.length && (
+                      <div className="table-wrap"><table><thead><tr><th>TYPE</th><th>ID / REF</th><th>TITLE / PAYEE</th><th>DEPARTMENT</th><th>AMOUNT</th><th>STATUS / DATE</th></tr></thead><tbody>
+                        {proj.requests.map(r => <tr key={r.id}><td>Request</td><td className="ref">{r.id}</td><td>{r.title}</td><td>{r.department}</td><td className="amount">{fmt(r.amount)}</td><td>{r.status} ({r.date})</td></tr>)}
+                        {proj.vouchers.map(v => <tr key={v.id}><td>Voucher</td><td className="ref">{v.id}</td><td>{v.payee} — {v.description}</td><td>{v.department}</td><td className="amount">{fmt(v.approvedAmount)}</td><td>{v.paymentStatus} ({v.paymentDate || "Pending"})</td></tr>)}
+                        {proj.payments.map(p => <tr key={p.voucherId + p.date}><td>Payment</td><td className="ref">{p.voucherId}</td><td>{p.description}</td><td>—</td><td className="amount" style={{ color: "#168366" }}>{fmt(p.amount)}</td><td>{p.date} ({p.method})</td></tr>)}
+                      </tbody></table></div>
+                    )}
+                    {!proj.requests.length && !proj.vouchers.length && !proj.payments.length && <div className="empty">No activity for this project.</div>}
+                  </div>
+                ))
+              )}
+            </>
+          ) :
+          activeReport === "Payment voucher register" && reportData ? (
+            <>
+              {reportData.data.length === 0 ? <div className="empty">No vouchers found for the selected period.</div> : (
+                <div className="table-wrap"><table><thead><tr><th>VOUCHER #</th><th>REQUEST</th><th>PAYEE</th><th>DEPARTMENT</th><th>FUND</th><th>PROJECT</th><th>AMOUNT</th><th>APPROVAL</th><th>PAYMENT</th><th>PAYMENT DATE</th><th>METHOD</th><th>REF</th><th>CREATED</th></tr></thead><tbody>
+                  {reportData.data.map(v => <tr key={v.voucherNumber}><td className="ref">{v.voucherNumber}</td><td>{v.requestTitle}<br/><small>{v.requestId}</small></td><td>{v.payee}</td><td>{v.department}</td><td>{v.fund}</td><td>{v.project}</td><td className="amount">{fmt(v.approvedAmount)}</td><td><span className={`status ${v.approvalStatus === "Approved" ? "success" : "warning"}`}>{v.approvalStatus}</span></td><td><span className={`status ${v.paymentStatus === "Paid" ? "success" : "neutral"}`}>{v.paymentStatus}</span></td><td>{v.paymentDate || "—"}</td><td>{v.paymentMethod || "—"}</td><td>{v.paymentRef || "—"}</td><td>{v.createdDate}</td></tr>)}
+                </tbody></table></div>
+              )}
+            </>
+          ) :
+          activeReport === "Approval activity" && reportData ? (
+            <>
+              {reportData.data.length === 0 ? <div className="empty">No approval activity found for the selected period.</div> : (
+                <div className="table-wrap"><table><thead><tr><th>ACTION</th><th>RECORD TYPE</th><th>RECORD ID</th><th>ACTOR</th><th>ROLE</th><th>TIMESTAMP</th><th>REASON</th></tr></thead><tbody>
+                  {reportData.data.map(log => <tr key={log.id}><td><b>{log.action}</b></td><td>{log.recordType}</td><td className="ref">{log.recordId}</td><td>{log.actor} <small>({log.actorEmail})</small></td><td>{log.actorRole}</td><td>{new Date(log.timestamp).toLocaleString("en-GB")}</td><td>{log.reason || "—"}</td></tr>)}
+                </tbody></table></div>
+              )}
+            </>
+          ) : (
+            <div className="empty">No data available for this report.</div>
+          )
+        }
+      </div>
+    );
+  }
+
+  return (
+    <div className="report-grid">
+      {Object.entries(reportConfigs).map(([title, { icon: Icon, desc }]) => (
+        <div key={title} className="report-card" onClick={() => handleOpenReport(title)} style={{ cursor: "pointer" }}>
+          <div className="metric-icon blue"><Icon size={19} /></div>
+          <h3>{title}</h3>
+          <p>{desc}</p>
+          <button className="text-btn" onClick={e => { e.stopPropagation(); handleOpenReport(title); }}><ArrowUpRight size={15} /> Open report</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+function SettingsPage({accessToken,user}) {
+  const [activeTab, setActiveTab] = useState("profile");
+  const [profileForm, setProfileForm] = useState({ name: user?.name || "" });
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [preferences, setPreferences] = useState({ theme: "light", emailNotifications: true });
+
+  const fmtRole = (role) => {
+    const colors = { Employee: "neutral", Director: "warning", "Executive Director": "purple" };
+    return <span className={`status ${colors[role] || "neutral"}`}>{role}</span>;
+  };
+
+  const handleProfileSave = async e => {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    if (!profileForm.name.trim()) {
+      setError("Name is required");
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/auth/profile`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: profileForm.name.trim() })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Failed to update profile");
+      setNotice("Profile updated successfully");
+    } catch (err) {
+      setError(err.message || "Failed to update profile");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordChange = async e => {
+    e.preventDefault();
+    setError("");
+    setNotice("");
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setError("New passwords do not match");
+      return;
+    }
+    if (passwordForm.newPassword.length < 12) {
+      setError("Password must be at least 12 characters");
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_BASE}/auth/change-password`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Failed to change password");
+      setNotice("Password changed successfully. You will remain logged in.");
+      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+    } catch (err) {
+      setError(err.message || "Failed to change password");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePreferenceChange = (key, value) => {
+    setPreferences(prev => ({ ...prev, [key]: value }));
+    localStorage.setItem(`settings.${key}`, value);
+  };
+
+  useEffect(() => {
+    const savedTheme = localStorage.getItem("settings.theme");
+    const savedNotifications = localStorage.getItem("settings.emailNotifications");
+    if (savedTheme) setPreferences(p => ({ ...p, theme: savedTheme }));
+    if (savedNotifications !== null) setPreferences(p => ({ ...p, emailNotifications: savedNotifications === "true" }));
+  }, []);
+
+  const depts = user?.departments?.map(d => d.name).join(", ") || "—";
+
+  return (
+    <div className="panel" style={{ maxWidth: 720, margin: "0 auto" }}>
+      <div className="panel-title"><h2>Settings</h2><p>Manage your personal account and preferences</p></div>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 20, borderBottom: "1px solid #E8ECF1", paddingBottom: 12, flexWrap: "wrap" }}>
+        {["profile", "security", "preferences"].map(tab => (
+          <button
+            key={tab}
+            className={`secondary-btn ${activeTab === tab ? "active" : ""}`}
+            onClick={() => { setActiveTab(tab); setError(""); setNotice(""); }}
+            style={{ background: activeTab === tab ? "#17365D" : "#fff", color: activeTab === tab ? "#fff" : "#42536A", borderColor: activeTab === tab ? "#17365D" : "#DFE5EC" }}
+          >
+            {tab.charAt(0).toUpperCase() + tab.slice(1)}
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="info-note" style={{ color: "#C65D56", marginBottom: 16 }} role="alert">{error}</div>}
+      {notice && <div className="info-note" style={{ color: "#168366", marginBottom: 16 }} role="status">{notice}</div>}
+
+      {activeTab === "profile" && (
+        <>
+          <div className="form-row" style={{ gridTemplateColumns: "1fr", gap: 0 }}>
+            <label><small>Full Name</small><input type="text" value={profileForm.name} onChange={e => setProfileForm({...profileForm, name: e.target.value})} disabled={loading} /></label>
+            <label><small>Company Email</small><input type="email" value={user?.email || ""} disabled style={{ background: "#F4F6F9", cursor: "not-allowed" }} /></label>
+            <label><small>Role</small><div style={{ paddingTop: 7 }}>{fmtRole(user?.role)}</div></label>
+            <label><small>Assigned Department(s)</small><div style={{ paddingTop: 7 }}>{depts}</div></label>
+            <label><small>Account Status</small><div style={{ paddingTop: 7 }}><span className={`status ${user?.active ? "success" : "danger"}`}>{user?.active ? "Active" : "Inactive"}</span></div></label>
+          </div>
+          <div style={{ marginTop: 20, textAlign: "right" }}>
+            <button className="primary-btn" onClick={handleProfileSave} disabled={loading}>
+              {loading ? "Saving…" : "Save Changes"}
+            </button>
+          </div>
+        </>
+      )}
+
+      {activeTab === "security" && (
+        <form onSubmit={handlePasswordChange}>
+          <div className="form-row" style={{ gridTemplateColumns: "1fr", gap: 0 }}>
+            <label><small>Current Password</small><input type="password" value={passwordForm.currentPassword} onChange={e => setPasswordForm({...passwordForm, currentPassword: e.target.value})} disabled={loading} required /></label>
+            <label><small>New Password (min 12 chars)</small><input type="password" value={passwordForm.newPassword} onChange={e => setPasswordForm({...passwordForm, newPassword: e.target.value})} disabled={loading} required minLength={12} /></label>
+            <label><small>Confirm New Password</small><input type="password" value={passwordForm.confirmPassword} onChange={e => setPasswordForm({...passwordForm, confirmPassword: e.target.value})} disabled={loading} required /></label>
+          </div>
+          <p className="muted" style={{ marginTop: 8 }}>Your current password is required for verification. This uses the same secure password change mechanism as the login flow.</p>
+          <div style={{ marginTop: 20, textAlign: "right" }}>
+            <button type="submit" className="primary-btn" disabled={loading}>
+              {loading ? "Changing…" : "Change Password"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {activeTab === "preferences" && (
+        <div>
+          <div className="form-row" style={{ gridTemplateColumns: "1fr", gap: 0, alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0" }}>
+              <div><strong>Theme</strong><small style={{ display: "block", color: "#8A96A5" }}>Choose your preferred color scheme</small></div>
+              <select value={preferences.theme} onChange={e => handlePreferenceChange("theme", e.target.value)} style={{ padding: "8px 12px", borderRadius: 7, border: "1px solid #DFE5EC" }}>
+                <option value="light">Light (default)</option>
+                <option value="dark">Dark</option>
+                <option value="system">System preference</option>
+              </select>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 0" }}>
+              <div><strong>Email Notifications</strong><small style={{ display: "block", color: "#8A96A5" }}>Receive email updates for approvals, returns, and submissions</small></div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input type="checkbox" checked={preferences.emailNotifications} onChange={e => handlePreferenceChange("emailNotifications", e.target.checked)} />
+                <span className={`status ${preferences.emailNotifications ? "success" : "neutral"}`} style={{ minWidth: 70, justifyContent: "center" }}>{preferences.emailNotifications ? "Enabled" : "Disabled"}</span>
+              </label>
+            </div>
+          </div>
+          <p className="muted" style={{ marginTop: 12 }}>Preferences are stored locally in your browser. Theme support depends on future design system updates.</p>
+        </div>
+      )}
+    </div>
+  );
 }
 function UsersPage({accessToken,currentUserId}) {
  const [users,setUsers]=useState([]);

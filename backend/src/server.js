@@ -10,6 +10,7 @@ import voucherRoutes, { handleVoucherError } from "./routes/vouchers.js";
 import timesheetRoutes, { handleTimesheetError } from "./routes/timesheets.js";
 import userRoutes, { handleUserError } from "./routes/users.js";
 import cashbookRoutes, { handleCashbookError } from "./routes/cashbook.js";
+import reportRoutes, { handleReportError } from "./routes/reports.js";
 import { getRuntimeConfig } from "./utils/runtime-config.js";
 
 dotenv.config({ override: false });
@@ -55,7 +56,8 @@ app.use("/vouchers", voucherRoutes);
 app.use("/timesheets", timesheetRoutes);
 app.use("/users", userRoutes);
 app.use("/cashbook", cashbookRoutes);
-app.use(handleRequestError, handleVoucherError, handleTimesheetError, handleUserError, handleCashbookError);
+app.use("/reports", reportRoutes);
+app.use(handleRequestError, handleVoucherError, handleTimesheetError, handleUserError, handleCashbookError, handleReportError);
 app.use((error, req, res, next) => {
   console.error("Unhandled API error", { name: error?.name, code: error?.code });
   if (process.env.NODE_ENV === "test" && error?.code === "P2028") {

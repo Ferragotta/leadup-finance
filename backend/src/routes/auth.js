@@ -15,11 +15,23 @@ const transactionOptions = { maxWait: 10000, timeout: 30000 };
 const MAX_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
 
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const loginSchema = z.object({ email: z.string().trim().email().max(320), password: z.string().min(1) }).strict();
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(128),
   newPassword: z.string().min(12).max(128).refine(value => /\S/.test(value))
 }).strict();
+
+const updateProfileSchema = z.object({
+  name: z.string().trim().min(1).max(200)
+}).strict();
+
 const asyncRoute = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 const refreshCookieOptions = () => ({ ...getRuntimeConfig().cookieOptions, maxAge: REFRESH_TTL_MS, path: "/auth" });
 
@@ -191,6 +203,41 @@ router.post("/change-password", authenticate, asyncRoute(async (req, res) => {
     accessToken,
     user: serializeAuthUser(result.user)
   });
+}));
+
+router.patch("/profile", authenticate, asyncRoute(async (req, res) => {
+  const parsed = updateProfileSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid profile data" });
+
+  const user = await prisma.$transaction(async tx => {
+    const existing = await tx.user.findUnique({
+      where: { id: req.user.id },
+      include: { departments: { include: { department: true } } }
+    });
+    if (!existing || !existing.active) throw new HttpError(401, "Unauthorized");
+
+    const updated = await tx.user.update({
+      where: { id: req.user.id },
+      data: { name: parsed.data.name },
+      include: { departments: { include: { department: true } } }
+    });
+
+    await tx.auditLog.create({
+      data: {
+        action: "User profile updated",
+        recordType: "User",
+        recordId: existing.id,
+        previousValue: JSON.stringify({ name: existing.name }),
+        newValue: JSON.stringify({ name: parsed.data.name }),
+        userId: req.user.id,
+        role: req.user.role
+      }
+    });
+
+    return updated;
+  }, transactionOptions);
+
+  res.json({ user: serializeAuthUser(user) });
 }));
 
 router.get("/me", asyncRoute(async (req, res) => {
